@@ -66,9 +66,48 @@ HL_PANEL = (248, 250, 253)
 CITROEN_RED = (218, 0, 36)
 GREEN_OK = (16, 185, 129)
 
-wide_img = Image.open("assets/consultant_wide.jpg").convert("RGB")
-close_img = Image.open("assets/consultant_close.jpg").convert("RGB")
-print("wide", wide_img.size, "close", close_img.size)
+wide_img = Image.open("assets/consultant_wide_matching.jpg").convert("RGB")
+close_neutral = Image.open("assets/consultant_close_neutral.jpg").convert("RGB")
+close_talk = Image.open("assets/consultant_close_talk.jpg").convert("RGB")
+print("wide", wide_img.size, "close", close_neutral.size, "talk", close_talk.size)
+
+# ---------------------------------------------------------------------
+# Animation réaliste de la bouche (sans audio)
+# ---------------------------------------------------------------------
+mouth_mask = Image.new("L", close_neutral.size, 0)
+_md = ImageDraw.Draw(mouth_mask)
+_md.ellipse((895, 334, 1035, 390), fill=255)
+mouth_mask = mouth_mask.filter(ImageFilter.GaussianBlur(10))
+
+def smoothstep(a, b, x):
+    s = clamp((x - a) / (b - a), 0, 1)
+    return s * s * (3 - 2 * s)
+
+def mouth_open_amount(t):
+    """Envelope quasi-phonémique : ouverture/fermeture naturelle en gros plan."""
+    on = smoothstep(2.46, 2.56, t) * (1 - smoothstep(3.46, 3.58, t))
+    if on <= 0:
+        return 0.0
+    bumps = [
+        (2.50, 0.035, 0.42),
+        (2.60, 0.040, 0.76),
+        (2.71, 0.035, 0.50),
+        (2.83, 0.052, 0.96),
+        (2.97, 0.045, 0.66),
+        (3.12, 0.056, 0.88),
+        (3.27, 0.045, 0.48),
+        (3.42, 0.035, 0.22),
+    ]
+    raw = sum(height * math.exp(-((t - center) / width) ** 2) for center, width, height in bumps)
+    jitter = 0.08 * math.sin(2 * math.pi * 9.5 * (t - 2.46))
+    return clamp(math.tanh(max(0.0, raw + jitter) * 1.18), 0, 1) * on
+
+def animated_close(t):
+    a = mouth_open_amount(t)
+    if a <= 0.015:
+        return close_neutral
+    alpha = mouth_mask.point(lambda p: int(p * a))
+    return Image.composite(close_talk, close_neutral, alpha)
 
 def ken_burns(base, zoom0, zoom1, pan0, pan1, t, t0, t1):
     p = ease_in_out(clamp((t - t0) / (t1 - t0), 0, 1))
@@ -291,19 +330,19 @@ crm_base_cache = {}
 # PHASES
 # =====================================================================
 WIDE_SRC = wide_img
-CLOSE_SRC = close_img
 
 def frame_a(t):
     return ken_burns(WIDE_SRC, 1.00, 1.16, (0.30, 0.30), (0.42, 0.34), t, 0.0, 1.10)
 
 def frame_c(t):
+    src = animated_close(t)
     # léger flottement (respiration / écoute)
     p = clamp((t - 2.15) / 1.30, 0, 1)
     zoom = 1.06 + 0.10 * ease_out_cubic(p)
     bw, bh = int(W * zoom), int(H * zoom)
-    scale = max(bw / CLOSE_SRC.width, bh / CLOSE_SRC.height)
-    nw, nh = int(CLOSE_SRC.width * scale), int(CLOSE_SRC.height * scale)
-    resized = CLOSE_SRC.resize((nw, nh), Image.LANCZOS)
+    scale = max(bw / src.width, bh / src.height)
+    nw, nh = int(src.width * scale), int(src.height * scale)
+    resized = src.resize((nw, nh), Image.LANCZOS)
     bob = math.sin(t * 2.1) * 6 * (1 - p * 0.5)
     cx = clamp(int(0.60 * (nw - bw)), 0, nw - bw)
     cy = clamp(int(0.18 * (nh - bh) + bob), 0, nh - bh)
